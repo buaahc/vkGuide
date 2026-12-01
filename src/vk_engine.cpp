@@ -82,6 +82,7 @@ void VulkanEngine::cleanup()
     if (this->_isInitialized) {
 
         //cpu阻塞，确保GPU全部指令执行完毕，处于闲置（idle）状态，cpu才继续运行，执行程序退出
+        //----------------------------------阻塞------------------------------------------------
         vkDeviceWaitIdle(this->_logicDevice);
 
         for (int i = 0; i < FRAME_OVERLAP; i++) {
@@ -119,6 +120,7 @@ void VulkanEngine::cleanup()
 void VulkanEngine::draw()
 {
     // wait until the gpu has finished rendering the last frame. Timeout of 1 second
+    //----------------------------------阻塞------------------------------------------------
     VK_CHECK(vkWaitForFences(this->_logicDevice, 1, &get_current_frame()._renderFence, true, 1000000000));
     //清空帧对象
     get_current_frame()._deletionQueue.flush();
@@ -922,7 +924,7 @@ void VulkanEngine::immediate_submit(std::function<void(VkCommandBuffer cmd)>&& f
     // submit command buffer to the queue and execute it.
     //  _renderFence will now block until the graphic commands finish execution
     VK_CHECK(vkQueueSubmit2(this->_graphicsQueue, 1, &submit, this->_immFence));
-
+    //----------------------------------阻塞------------------------------------------------
     VK_CHECK(vkWaitForFences(this->_logicDevice, 1, &this->_immFence, true, 9999999999));
 }
 
