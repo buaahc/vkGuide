@@ -12,6 +12,7 @@ set_property(TARGET vkRenderer PROPERTY VS_DEBUGGER_WORKING_DIRECTORY $<TARGET_F
 target_include_directories(vkRenderer PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_include_directories(vkRenderer PUBLIC "${CMAKE_SOURCE_DIR}/third_party/imgui")
 
+
 target_link_libraries(vkRenderer vkguide_shared  vkbootstrap)
 target_link_libraries(vkRenderer vkguide_shared  imgui)
 

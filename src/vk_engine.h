@@ -162,7 +162,9 @@ private:
 	void create_drawImage();
 	//glClear
 	void draw_background(VkCommandBuffer cmd);
+	void draw_ComputeBackground(VkCommandBuffer cmd);
 	void draw_geometry(VkCommandBuffer cmd);
+
 	void draw_imgui(VkCommandBuffer cmd, VkImageView targetImageView);
 	void drawImgui();
 

@@ -445,10 +445,14 @@ void VulkanEngine::recordGeomtryCommandBuffer(VkCommandBuffer cmd, uint32_t swap
     vkutil::transition_image(cmd, this->_drawImage.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
 
     //glClear()
-    this->draw_background(cmd);
+    //this->draw_background(cmd);
+
+    //计算着色器不需要renderPass或者动态渲染-VkRenderingInfo
+    this->draw_ComputeBackground(cmd);
 
     vkutil::transition_image(cmd, this->_drawImage.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
 
+    //图形绘制必须启动RenderPass或者动态渲染-VkRenderingInfo
     this->draw_geometry(cmd);
 
     //transtion the draw image and the swapchain image into their correct transfer layouts
@@ -483,39 +487,7 @@ void VulkanEngine::recordComputeCommandBuffer(VkCommandBuffer cmd, uint32_t swap
     //处于 VK_IMAGE_LAYOUT_GENERAL 布局的图像可以在不转换布局的情况下切换不同用途
     vkutil::transition_image(cmd, this->_drawImage.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
 
-#if 0 //clear swapchainImage
-    //make the swapchain image into writeable mode before rendering
-    //处于 VK_IMAGE_LAYOUT_GENERAL 布局的图像可以在不转换布局的情况下切换不同用途
-    vkutil::transition_image(cmd, _swapchainImages[swapchainImageIndex], VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
-    //make a clear-color from frame number. This will flash with a 120 frame period.
-    VkClearColorValue clearValue;
-    float flash = std::abs(std::sin(_frameNumber / 120.f));
-    clearValue = { { 0.0f, 0.0f, flash, 1.0f } };
-
-    VkImageSubresourceRange clearRange = vkinit::image_subresource_range(VK_IMAGE_ASPECT_COLOR_BIT);
-
-    //clear image
-    vkCmdClearColorImage(cmd, _swapchainImages[swapchainImageIndex], VK_IMAGE_LAYOUT_GENERAL, &clearValue, 1, &clearRange);
-    //make the swapchain image into presentable mode
-    vkutil::transition_image(cmd, _swapchainImages[swapchainImageIndex], VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
-#endif // 0
-
-    {
-        //计算着色指令不需要renderpass
-        ComputeEffect& effect = this->_backgroundEffects[this->_currentBackgroundEffect];
-
-        // bind the background compute pipeline
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, effect._pipeline);
-
-        // bind the descriptor set containing the draw image for the compute pipeline
-        //bind cs中用于写入的drawImage
-        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, effect._layout, 0, 1, &this->_drawImageDescriptorSet, 0, nullptr);
-        //push 常量
-        vkCmdPushConstants(cmd, effect._layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(ComputePushConstants), &effect._data);
-        // execute the compute pipeline dispatch. We are using 16x16 workgroup size so we need to divide by it
-        vkCmdDispatch(cmd, std::ceil(this->_drawExtent.width / 16.0), std::ceil(this->_drawExtent.height / 16.0), 1);
-    }
-
+    this->draw_ComputeBackground(cmd);
 
     //transition the draw image and the swapchain image into their correct transfer layouts
     vkutil::transition_image(cmd, this->_drawImage.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
@@ -600,8 +572,27 @@ void VulkanEngine::draw_background(VkCommandBuffer cmd)
     vkCmdClearColorImage(cmd, this->_drawImage.image, VK_IMAGE_LAYOUT_GENERAL, &clearValue, 1, &clearRange);
 }
 
+void VulkanEngine::draw_ComputeBackground(VkCommandBuffer cmd)
+{
+    //计算着色指令不需要renderpass
+    ComputeEffect& effect = this->_backgroundEffects[this->_currentBackgroundEffect];
+
+    // bind the background compute pipeline
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, effect._pipeline);
+
+    // bind the descriptor set containing the draw image for the compute pipeline
+    //bind cs中用于写入的drawImage
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, effect._layout, 0, 1, &this->_drawImageDescriptorSet, 0, nullptr);
+    //push 常量
+    vkCmdPushConstants(cmd, effect._layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(ComputePushConstants), &effect._data);
+    // execute the compute pipeline dispatch. We are using 16x16 workgroup size so we need to divide by it
+    vkCmdDispatch(cmd, std::ceil(this->_drawExtent.width / 16.0), std::ceil(this->_drawExtent.height / 16.0), 1);
+}
+
+
 void VulkanEngine::draw_geometry(VkCommandBuffer cmd)
 {
+    //图形绘制必须要启动一个RenderPass或者动态渲染，此处使用动态渲染（VkRenderingInfo）
     //begin a render pass  connected to our draw image
     //帧缓存附件--创建颜色附件-绑定imageView
     VkRenderingAttachmentInfo colorAttachment = vkinit::attachment_info(this->_drawImage.imageView, nullptr, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
