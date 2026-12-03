@@ -3,6 +3,8 @@
 //> intro
 #pragma once
 
+#include <unordered_map>
+#include <filesystem>
 #include <vk_types.h>
 #include "vk_descriptors.h"
 
@@ -114,10 +116,6 @@ private:
 	VkDescriptorSet _drawImageDescriptorSet;
 	VkDescriptorSetLayout _drawImageDescriptorLayout;
 	
-	//计算管线
-	VkPipeline _gradientPipeline;
-	VkPipelineLayout _gradientPipelineLayout;
-
 	//immediate submit structures
 	VkFence _immFence;
 	VkCommandBuffer _immCommandBuffer;
@@ -126,32 +124,38 @@ private:
 	std::vector<ComputeEffect> _backgroundEffects;
 	int _currentBackgroundEffect{ 0 };
 
+	//计算管线
+	VkPipeline _gradientPipeline;
+	VkPipelineLayout _gradientPipelineLayout;
 
 	//图形管线
 	VkPipelineLayout _trianglePipelineLayout;
 	VkPipeline _trianglePipeline;
 
-	void init_triangle_pipeline();
-
 	VkPipelineLayout _meshPipelineLayout;
 	VkPipeline _meshPipeline;
 
-	GPUMeshBuffers rectangle;
-
-	void init_mesh_pipeline();
-
+	GPUMeshBuffers _rectangle;
 private:
 	void init_vulkan();
 	void init_swapchain();
 	void init_commands();
 	void init_sync_structures();
 	void init_descriptors();
+
 	void init_pipelines();
+	
+	void init_triangle_pipeline();
+	void init_mesh_pipeline();
 	void init_background_pipelines();
+	
 	void init_imgui();
+	void init_default_data();
 
 	void create_swapchain(uint32_t width, uint32_t height);
 	void destroy_swapchain();
+
+	void create_drawImage();//可以理解为颜色缓冲区
 
 	void recordComputeCommandBuffer(VkCommandBuffer cmd, uint32_t swapchainImageIndex);
 	void recordGeomtryCommandBuffer(VkCommandBuffer cmd, uint32_t swapchainImageIndex);
@@ -159,23 +163,20 @@ private:
 	//immediate submit structures
 	void immediate_submit(std::function<void(VkCommandBuffer cmd)>&& function);
 
-	void create_drawImage();
 	//glClear
 	void draw_background(VkCommandBuffer cmd);
-	void draw_ComputeBackground(VkCommandBuffer cmd);
+	void draw_computeBackground(VkCommandBuffer cmd);
 	void draw_geometry(VkCommandBuffer cmd);
 
 	void draw_imgui(VkCommandBuffer cmd, VkImageView targetImageView);
-	void drawImgui();
+	void ImguiFrame();
 
 	//vulkanBuffer
 	AllocatedBuffer create_buffer(size_t allocSize, VkBufferUsageFlags usage, VmaMemoryUsage memoryUsage);
 	void destroy_buffer(const AllocatedBuffer& buffer);
 
+public:
 	GPUMeshBuffers uploadMesh(std::span<uint32_t> indices, std::span<Vertex> vertices);
-
-	void init_default_data();
-
 };
 //< intro
 

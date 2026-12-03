@@ -22,6 +22,7 @@
 #include "imgui.h"
 #include "imgui_impl_sdl2.h"
 #include "imgui_impl_vulkan.h"
+#include "vk_loader.h"
 
 //< includes
 
@@ -215,7 +216,7 @@ void VulkanEngine::run()
         }
 
         //some imgui UI to test
-        this->drawImgui();
+        this->ImguiFrame();
  
         draw();
     }
@@ -450,7 +451,7 @@ void VulkanEngine::recordGeomtryCommandBuffer(VkCommandBuffer cmd, uint32_t swap
     //this->draw_background(cmd);
 
     //计算着色器不需要renderPass或者动态渲染-VkRenderingInfo
-    this->draw_ComputeBackground(cmd);
+    this->draw_computeBackground(cmd);
 
     vkutil::transition_image(cmd, this->_drawImage.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
 
@@ -489,7 +490,7 @@ void VulkanEngine::recordComputeCommandBuffer(VkCommandBuffer cmd, uint32_t swap
     //处于 VK_IMAGE_LAYOUT_GENERAL 布局的图像可以在不转换布局的情况下切换不同用途
     vkutil::transition_image(cmd, this->_drawImage.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
 
-    this->draw_ComputeBackground(cmd);
+    this->draw_computeBackground(cmd);
 
     //transition the draw image and the swapchain image into their correct transfer layouts
     vkutil::transition_image(cmd, this->_drawImage.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
@@ -513,7 +514,6 @@ void VulkanEngine::recordComputeCommandBuffer(VkCommandBuffer cmd, uint32_t swap
 
     //finalize the command buffer (we can no longer add commands, but it can now be executed)
     VK_CHECK(vkEndCommandBuffer(cmd));
-
 }
 
 void VulkanEngine::create_drawImage()
@@ -574,7 +574,7 @@ void VulkanEngine::draw_background(VkCommandBuffer cmd)
     vkCmdClearColorImage(cmd, this->_drawImage.image, VK_IMAGE_LAYOUT_GENERAL, &clearValue, 1, &clearRange);
 }
 
-void VulkanEngine::draw_ComputeBackground(VkCommandBuffer cmd)
+void VulkanEngine::draw_computeBackground(VkCommandBuffer cmd)
 {
     //计算着色指令不需要renderpass
     ComputeEffect& effect = this->_backgroundEffects[this->_currentBackgroundEffect];
@@ -631,10 +631,10 @@ void VulkanEngine::draw_geometry(VkCommandBuffer cmd)
 
     GPUDrawPushConstants push_constants;
     push_constants.worldMatrix = glm::mat4{ 1.f };
-    push_constants.vertexBuffer = rectangle.vertexBufferAddress;
+    push_constants.vertexBuffer = _rectangle.vertexBufferAddress;
 
     vkCmdPushConstants(cmd, this->_meshPipelineLayout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(GPUDrawPushConstants), &push_constants);
-    vkCmdBindIndexBuffer(cmd, rectangle.indexBuffer.buffer, 0, VK_INDEX_TYPE_UINT32);
+    vkCmdBindIndexBuffer(cmd, _rectangle.indexBuffer.buffer, 0, VK_INDEX_TYPE_UINT32);
 
     vkCmdDrawIndexed(cmd, 6, 1, 0, 0, 0);
 
@@ -902,6 +902,37 @@ void VulkanEngine::init_mesh_pipeline()
         });
 }
 
+void VulkanEngine::init_default_data() {
+    std::array<Vertex, 4> rect_vertices;
+
+    rect_vertices[0].position = { 0.5,-0.5, 0 };
+    rect_vertices[1].position = { 0.5,0.5, 0 };
+    rect_vertices[2].position = { -0.5,-0.5, 0 };
+    rect_vertices[3].position = { -0.5,0.5, 0 };
+
+    rect_vertices[0].color = { 0,0, 0,1 };
+    rect_vertices[1].color = { 0.5,0.5,0.5 ,1 };
+    rect_vertices[2].color = { 1,0, 0,1 };
+    rect_vertices[3].color = { 0,1, 0,1 };
+
+    std::array<uint32_t, 6> rect_indices;
+
+    rect_indices[0] = 0;
+    rect_indices[1] = 1;
+    rect_indices[2] = 2;
+
+    rect_indices[3] = 2;
+    rect_indices[4] = 1;
+    rect_indices[5] = 3;
+
+    this->_rectangle = this->uploadMesh(rect_indices, rect_vertices);
+
+    //delete the rectangle data on engine shutdown
+    this->_mainDeletionQueue.push_function([&]() {
+        destroy_buffer(this->_rectangle.indexBuffer);
+        destroy_buffer(this->_rectangle.vertexBuffer);
+        });
+}
 
 void VulkanEngine::immediate_submit(std::function<void(VkCommandBuffer cmd)>&& function)
 {
@@ -1008,7 +1039,7 @@ void VulkanEngine::draw_imgui(VkCommandBuffer cmd, VkImageView targetImageView)
     vkCmdEndRendering(cmd);
 }
 
-void VulkanEngine::drawImgui()
+void VulkanEngine::ImguiFrame()
 {
     // imgui new frame
     ImGui_ImplVulkan_NewFrame();
@@ -1136,36 +1167,4 @@ GPUMeshBuffers VulkanEngine::uploadMesh(std::span<uint32_t> indices, std::span<V
 
     destroy_buffer(staging);
     return newSurface;
-}
-
-void VulkanEngine::init_default_data() {
-    std::array<Vertex, 4> rect_vertices;
-
-    rect_vertices[0].position = { 0.5,-0.5, 0 };
-    rect_vertices[1].position = { 0.5,0.5, 0 };
-    rect_vertices[2].position = { -0.5,-0.5, 0 };
-    rect_vertices[3].position = { -0.5,0.5, 0 };
-
-    rect_vertices[0].color = { 0,0, 0,1 };
-    rect_vertices[1].color = { 0.5,0.5,0.5 ,1 };
-    rect_vertices[2].color = { 1,0, 0,1 };
-    rect_vertices[3].color = { 0,1, 0,1 };
-
-    std::array<uint32_t, 6> rect_indices;
-
-    rect_indices[0] = 0;
-    rect_indices[1] = 1;
-    rect_indices[2] = 2;
-
-    rect_indices[3] = 2;
-    rect_indices[4] = 1;
-    rect_indices[5] = 3;
-
-    this->rectangle = this->uploadMesh(rect_indices, rect_vertices);
-
-    //delete the rectangle data on engine shutdown
-    this->_mainDeletionQueue.push_function([&]() {
-        destroy_buffer(this->rectangle.indexBuffer);
-        destroy_buffer(this->rectangle.vertexBuffer);
-        });
 }
