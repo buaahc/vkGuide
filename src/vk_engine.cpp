@@ -703,12 +703,12 @@ void VulkanEngine::init_background_pipelines()
 
         VkShaderModule gradientShader;
         if (!vkutil::load_shader_module(gradientShaderPath.c_str(), this->_logicDevice, &gradientShader)) {
-            fmt::print("Error when building the compute shader \n");
+            fmt::print("Error when building the compute shader. \n");
         }
 
         VkShaderModule skyShader;
         if (!vkutil::load_shader_module(skyShaderPath.c_str(), this->_logicDevice, &skyShader)) {
-            fmt::print("Error when building the compute shader \n");
+            fmt::print("Error when building the compute shader. \n");
         }
 
         VkPipelineShaderStageCreateInfo stageinfo{};
@@ -761,36 +761,6 @@ void VulkanEngine::init_background_pipelines()
             vkDestroyPipeline(this->_logicDevice, gradient._pipeline, nullptr);
             });
     }
-    //////////////////////////
-
-
-#if 0
-
-    std::string exePath = getExeDirectory();
-    std::string shaderPath = exePath + "/shaders/gradient_color.comp.spv";
-    //layout code
-    VkShaderModule computeDrawShader;
-    if (!vkutil::load_shader_module(shaderPath.c_str(), this->_logicDevice, &computeDrawShader))
-    {
-        fmt::print("Error when building the compute shader \n");
-    }
-
-    VkPipelineShaderStageCreateInfo stageinfo{};
-    stageinfo.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-    stageinfo.pNext = nullptr;
-    stageinfo.stage = VK_SHADER_STAGE_COMPUTE_BIT;
-    stageinfo.module = computeDrawShader;
-    stageinfo.pName = "main";
-
-    VkComputePipelineCreateInfo computePipelineCreateInfo{};
-    computePipelineCreateInfo.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
-    computePipelineCreateInfo.pNext = nullptr;
-    computePipelineCreateInfo.stage = stageinfo;
-    computePipelineCreateInfo.layout = this->_gradientPipelineLayout;
-
-    VK_CHECK(vkCreateComputePipelines(this->_logicDevice, VK_NULL_HANDLE, 1, &computePipelineCreateInfo, nullptr, &this->_gradientPipeline));
-
-#endif // 0
 }
 
 void VulkanEngine::init_triangle_pipeline()
@@ -800,19 +770,19 @@ void VulkanEngine::init_triangle_pipeline()
     VkShaderModule triangleFragShader;
     std::string triangleFs = exePath + "/shaders/colored_triangle.frag.spv";
     if (!vkutil::load_shader_module(triangleFs.c_str(), this->_logicDevice, &triangleFragShader)) {
-        fmt::print("Error when building the triangle fragment shader module");
+        fmt::print("Error when building the triangle fragment shader module.\n");
     }
     else {
-        fmt::print("Triangle fragment shader succesfully loaded");
+        fmt::print("Triangle fragment shader succesfully loaded.\n");
     }
 
     VkShaderModule triangleVertexShader;
     std::string triangleVs = exePath + "/shaders/colored_triangle.vert.spv";
     if (!vkutil::load_shader_module(triangleVs.c_str(), this->_logicDevice, &triangleVertexShader)) {
-        fmt::print("Error when building the triangle vertex shader module");
+        fmt::print("Error when building the triangle vertex shader module.\n");
     }
     else {
-        fmt::print("Triangle vertex shader succesfully loaded");
+        fmt::print("Triangle vertex shader succesfully loaded.\n");
     }
 
     //build the pipeline layout that controls the inputs/outputs of the shader
@@ -864,19 +834,19 @@ void VulkanEngine::init_mesh_pipeline()
     VkShaderModule triangleFragShader;
     std::string triangleFs = exePath + "/shaders/colored_triangle.frag.spv";
     if (!vkutil::load_shader_module(triangleFs.c_str(), this->_logicDevice, &triangleFragShader)) {
-        fmt::print("Error when building the triangle fragment shader module");
+        fmt::print("Error when building the mesh fragment shader module.\n");
     }
     else {
-        fmt::print("Triangle fragment shader succesfully loaded");
+        fmt::print("Mesh fragment shader succesfully loaded.\n");
     }
 
     VkShaderModule triangleVertexShader;
     std::string triangleVs = exePath + "/shaders/colored_triangle_mesh.vert.spv";
     if (!vkutil::load_shader_module(triangleVs.c_str(), this->_logicDevice, &triangleVertexShader)) {
-        fmt::print("Error when building the triangle vertex shader module");
+        fmt::print("Error when building the mesh vertex shader module.\n");
     }
     else {
-        fmt::print("Triangle vertex shader succesfully loaded");
+        fmt::print("Mesh vertex shader succesfully loaded.\n");
     }
 
     VkPushConstantRange bufferRange{};
