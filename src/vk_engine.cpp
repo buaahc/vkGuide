@@ -15,6 +15,7 @@
 #include "vk_images.h"
 #include "vk_engine.h"
 #include "vk_pipelines.h"
+#include "glm/gtx/transform.hpp"
 
 #define VMA_IMPLEMENTATION
 #include "vk_mem_alloc.h"
@@ -629,14 +630,38 @@ void VulkanEngine::draw_geometry(VkCommandBuffer cmd)
 
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, this->_meshPipeline);
 
-    GPUDrawPushConstants push_constants;
-    push_constants.worldMatrix = glm::mat4{ 1.f };
-    push_constants.vertexBuffer = _rectangle.vertexBufferAddress;
+    
+    //draw triangle
+    //GPUDrawPushConstants push_constants;
+    //push_constants.worldMatrix = glm::mat4{ 1.f };
+    //push_constants.vertexBuffer = this->_rectangle.vertexBufferAddress;
+    //vkCmdPushConstants(cmd, this->_meshPipelineLayout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(GPUDrawPushConstants), &push_constants);
+    //vkCmdBindIndexBuffer(cmd, this->_rectangle.indexBuffer.buffer, 0, VK_INDEX_TYPE_UINT32);
+    //vkCmdDrawIndexed(cmd, 6, 1, 0, 0, 0);
 
-    vkCmdPushConstants(cmd, this->_meshPipelineLayout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(GPUDrawPushConstants), &push_constants);
-    vkCmdBindIndexBuffer(cmd, _rectangle.indexBuffer.buffer, 0, VK_INDEX_TYPE_UINT32);
 
-    vkCmdDrawIndexed(cmd, 6, 1, 0, 0, 0);
+    //draw first gltf mesh
+   {
+        int meshIndex = 2;
+        GPUDrawPushConstants push_constants;
+
+        glm::mat4 view = glm::translate(glm::vec3{ 0,0,-5 });
+        // camera projection
+        glm::mat4 projection = glm::perspective(glm::radians(70.f), (float)_drawExtent.width / (float)_drawExtent.height, 10000.f, 0.1f);
+
+        // invert the Y direction on projection matrix so that we are more similar
+        // to opengl and gltf axis
+        projection[1][1] *= -1;
+
+        push_constants.worldMatrix = projection * view;
+
+        push_constants.vertexBuffer = this->_testMeshes[meshIndex]->meshBuffers.vertexBufferAddress;
+        vkCmdPushConstants(cmd, this->_meshPipelineLayout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(GPUDrawPushConstants), &push_constants);
+        vkCmdBindIndexBuffer(cmd, this->_testMeshes[meshIndex]->meshBuffers.indexBuffer.buffer, 0, VK_INDEX_TYPE_UINT32);
+        vkCmdDrawIndexed(cmd, this->_testMeshes[meshIndex]->surfaces[0].count, 1, this->_testMeshes[meshIndex]->surfaces[0].startIndex, 0, 0);
+    }
+
+
 
     vkCmdEndRendering(cmd);
 
@@ -932,6 +957,11 @@ void VulkanEngine::init_default_data() {
         destroy_buffer(this->_rectangle.indexBuffer);
         destroy_buffer(this->_rectangle.vertexBuffer);
         });
+
+
+    std::string exePath = getExeDirectory();
+    std::string modelStr = exePath + "/assets\\basicmesh.glb";
+    this->_testMeshes = loadGltfMeshes(this, modelStr.c_str()).value();
 }
 
 void VulkanEngine::immediate_submit(std::function<void(VkCommandBuffer cmd)>&& function)

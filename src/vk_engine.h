@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <vk_types.h>
 #include "vk_descriptors.h"
+#include "vk_loader.h"
 
 constexpr unsigned int FRAME_OVERLAP = 2;
 //删除队列
@@ -136,6 +137,10 @@ private:
 	VkPipeline _meshPipeline;
 
 	GPUMeshBuffers _rectangle;
+
+	//一个gltf有多个mesh，std::shared_ptr<MeshAsset>
+	//一个mesh（MeshAsset）有多个图元
+	std::vector<std::shared_ptr<MeshAsset>> _testMeshes;
 private:
 	void init_vulkan();
 	void init_swapchain();
