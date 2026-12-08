@@ -28,7 +28,7 @@
 //< includes
 
 //> init
-constexpr bool bUseValidationLayers = false;
+constexpr bool bUseValidationLayers = true;
 
 std::string getExeDirectory() {
     char buffer[MAX_PATH];
@@ -295,6 +295,7 @@ void VulkanEngine::init_swapchain()
 {
     this->create_swapchain(this->_windowExtent.width, this->_windowExtent.height);
     this->create_drawImage();
+    this->create_depthImage();
 }
 
 void VulkanEngine::init_commands()
@@ -455,7 +456,7 @@ void VulkanEngine::recordGeomtryCommandBuffer(VkCommandBuffer cmd, uint32_t swap
     this->draw_computeBackground(cmd);
 
     vkutil::transition_image(cmd, this->_drawImage.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-
+    vkutil::transition_image(cmd, this->_depthImage.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
     //图形绘制必须启动RenderPass或者动态渲染-VkRenderingInfo
     this->draw_geometry(cmd);
 
@@ -536,7 +537,10 @@ void VulkanEngine::create_drawImage()
     drawImageUsages |= VK_IMAGE_USAGE_STORAGE_BIT;
     drawImageUsages |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
 
-    VkImageCreateInfo rimg_info = vkinit::image_create_info(_drawImage.imageFormat, drawImageUsages, drawImageExtent);
+    VkImageCreateInfo rimg_info = vkinit::image_create_info(
+        this->_drawImage.imageFormat, 
+        drawImageUsages, 
+        drawImageExtent);
 
     //for the draw image, we want to allocate it from gpu local memory
     VmaAllocationCreateInfo rimg_allocinfo = {};
@@ -545,7 +549,13 @@ void VulkanEngine::create_drawImage()
 
     //allocate and create the image
     //this->_drawImage.allocation可以理解为句柄
-    vmaCreateImage(this->_allocator, &rimg_info, &rimg_allocinfo, &this->_drawImage.image, &this->_drawImage.allocation, nullptr);
+    vmaCreateImage(
+        this->_allocator, 
+        &rimg_info, 
+        &rimg_allocinfo, 
+        &this->_drawImage.image,
+        &this->_drawImage.allocation,
+        nullptr);
 
     //build a image-view for the draw image to use for rendering
     VkImageViewCreateInfo rview_info = vkinit::imageview_create_info(
@@ -560,6 +570,54 @@ void VulkanEngine::create_drawImage()
         vkDestroyImageView(this->_logicDevice, this->_drawImage.imageView, nullptr);
         vmaDestroyImage(this->_allocator, this->_drawImage.image, this->_drawImage.allocation);
         });
+}
+
+//深度缓冲区
+void VulkanEngine::create_depthImage()
+{
+    VkExtent3D drawImageExtent = {
+        this->_windowExtent.width,
+        this->_windowExtent.height,
+        1
+    };
+
+    this->_depthImage.imageFormat = VK_FORMAT_D32_SFLOAT;
+    this->_depthImage.imageExtent = drawImageExtent;
+    VkImageUsageFlags depthImageUsages{};
+    depthImageUsages |= VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+
+    VkImageCreateInfo dimg_info = vkinit::image_create_info(
+        this->_depthImage.imageFormat, 
+        depthImageUsages, 
+        drawImageExtent);
+
+    VmaAllocationCreateInfo rimg_allocinfo = {};
+    rimg_allocinfo.usage = VMA_MEMORY_USAGE_GPU_ONLY;//开辟的显存类型
+    rimg_allocinfo.requiredFlags = VkMemoryPropertyFlags(VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+
+    //allocate and create the image
+    vmaCreateImage(
+        _allocator, 
+        &dimg_info,
+        &rimg_allocinfo, 
+        &this->_depthImage.image, 
+        &this->_depthImage.allocation, 
+        nullptr);
+
+    //build a image-view for the draw image to use for rendering
+    VkImageViewCreateInfo dview_info = vkinit::imageview_create_info(
+        this->_depthImage.imageFormat,
+        this->_depthImage.image,
+        VK_IMAGE_ASPECT_DEPTH_BIT);
+
+    VK_CHECK(vkCreateImageView(this->_logicDevice, &dview_info, nullptr, &this->_depthImage.imageView));
+
+    //add to deletion queues
+    this->_mainDeletionQueue.push_function([=]() {
+        vkDestroyImageView(this->_logicDevice, this->_depthImage.imageView, nullptr);
+        vmaDestroyImage(this->_allocator, this->_depthImage.image, this->_depthImage.allocation);
+        });
+
 }
 
 void VulkanEngine::draw_background(VkCommandBuffer cmd)
@@ -599,10 +657,10 @@ void VulkanEngine::draw_geometry(VkCommandBuffer cmd)
     //begin a render pass  connected to our draw image
     //帧缓存附件--创建颜色附件-绑定imageView
     VkRenderingAttachmentInfo colorAttachment = vkinit::attachment_info(this->_drawImage.imageView, nullptr, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-    VkRenderingInfo renderInfo = vkinit::rendering_info(this->_drawExtent, &colorAttachment, nullptr);
+    VkRenderingAttachmentInfo depthAttachment = vkinit::depth_attachment_info(this->_depthImage.imageView, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
+    VkRenderingInfo renderInfo = vkinit::rendering_info(this->_drawExtent, &colorAttachment, &depthAttachment);
 
     vkCmdBeginRendering(cmd, &renderInfo);
-
 
     //set dynamic viewport and scissor
     VkViewport viewport = {};
@@ -623,22 +681,24 @@ void VulkanEngine::draw_geometry(VkCommandBuffer cmd)
 
     vkCmdSetScissor(cmd, 0, 1, &scissor);
 
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, this->_trianglePipeline);
-    //launch a draw command to draw 3 vertices
-    vkCmdDraw(cmd, 3, 1, 0, 0);
-
-
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, this->_meshPipeline);
+    //draw triangle
+    {
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, this->_trianglePipeline);
+        //launch a draw command to draw 3 vertices
+        vkCmdDraw(cmd, 3, 1, 0, 0);
+    }
 
     
-    //draw triangle
-    //GPUDrawPushConstants push_constants;
-    //push_constants.worldMatrix = glm::mat4{ 1.f };
-    //push_constants.vertexBuffer = this->_rectangle.vertexBufferAddress;
-    //vkCmdPushConstants(cmd, this->_meshPipelineLayout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(GPUDrawPushConstants), &push_constants);
-    //vkCmdBindIndexBuffer(cmd, this->_rectangle.indexBuffer.buffer, 0, VK_INDEX_TYPE_UINT32);
-    //vkCmdDrawIndexed(cmd, 6, 1, 0, 0, 0);
-
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, this->_meshPipeline);
+    //draw rectangle
+    {
+        GPUDrawPushConstants push_constants;
+        push_constants.worldMatrix = glm::mat4{ 1.f };
+        push_constants.vertexBuffer = this->_rectangle.vertexBufferAddress;
+        vkCmdPushConstants(cmd, this->_meshPipelineLayout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(GPUDrawPushConstants), &push_constants);
+        vkCmdBindIndexBuffer(cmd, this->_rectangle.indexBuffer.buffer, 0, VK_INDEX_TYPE_UINT32);
+        vkCmdDrawIndexed(cmd, 6, 1, 0, 0, 0);
+    }
 
     //draw first gltf mesh
    {
@@ -654,13 +714,12 @@ void VulkanEngine::draw_geometry(VkCommandBuffer cmd)
         projection[1][1] *= -1;
 
         push_constants.worldMatrix = projection * view;
-
         push_constants.vertexBuffer = this->_testMeshes[meshIndex]->meshBuffers.vertexBufferAddress;
+
         vkCmdPushConstants(cmd, this->_meshPipelineLayout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(GPUDrawPushConstants), &push_constants);
         vkCmdBindIndexBuffer(cmd, this->_testMeshes[meshIndex]->meshBuffers.indexBuffer.buffer, 0, VK_INDEX_TYPE_UINT32);
         vkCmdDrawIndexed(cmd, this->_testMeshes[meshIndex]->surfaces[0].count, 1, this->_testMeshes[meshIndex]->surfaces[0].startIndex, 0, 0);
     }
-
 
 
     vkCmdEndRendering(cmd);
@@ -811,8 +870,9 @@ void VulkanEngine::init_triangle_pipeline()
     pipelineBuilder.disable_depthtest();
 
     //connect the image format we will draw into, from draw image
-    pipelineBuilder.set_color_attachment_format(_drawImage.imageFormat);
-    pipelineBuilder.set_depth_format(VK_FORMAT_UNDEFINED);
+    pipelineBuilder.set_color_attachment_format(this->_drawImage.imageFormat);
+    pipelineBuilder.set_depth_format(this->_depthImage.imageFormat);
+    //pipelineBuilder.set_depth_format(VK_FORMAT_UNDEFINED);
 
     //finally build the pipeline
     this->_trianglePipeline = pipelineBuilder.build_pipeline(this->_logicDevice);
@@ -878,11 +938,13 @@ void VulkanEngine::init_mesh_pipeline()
     //no blending
     pipelineBuilder.disable_blending();
 
-    pipelineBuilder.disable_depthtest();
+    //pipelineBuilder.disable_depthtest();
+    pipelineBuilder.enable_depthtest(true, VK_COMPARE_OP_GREATER_OR_EQUAL);
 
     //connect the image format we will draw into, from draw image
     pipelineBuilder.set_color_attachment_format(this->_drawImage.imageFormat);
-    pipelineBuilder.set_depth_format(VK_FORMAT_UNDEFINED);
+    pipelineBuilder.set_depth_format(this->_depthImage.imageFormat);
+    //pipelineBuilder.set_depth_format(VK_FORMAT_UNDEFINED);
 
     //finally build the pipeline
     this->_meshPipeline = pipelineBuilder.build_pipeline(this->_logicDevice);
@@ -932,6 +994,20 @@ void VulkanEngine::init_default_data() {
     std::string exePath = getExeDirectory();
     std::string modelStr = exePath + "/assets\\basicmesh.glb";
     this->_testMeshes = loadGltfMeshes(this, modelStr.c_str()).value();
+
+   /* for (auto& mesh : this->_testMeshes) {
+        this->_mainDeletionQueue.push_function([&]() {
+            destroy_buffer(mesh->meshBuffers.indexBuffer);
+            destroy_buffer(mesh->meshBuffers.vertexBuffer);
+            });
+    }*/
+
+    for (auto& mesh : this->_testMeshes) {
+        this->_mainDeletionQueue.push_function([this, mesh]() {
+            destroy_buffer(mesh->meshBuffers.indexBuffer);
+            destroy_buffer(mesh->meshBuffers.vertexBuffer);
+            });
+    }
 }
 
 void VulkanEngine::immediate_submit(std::function<void(VkCommandBuffer cmd)>&& function)
@@ -1023,6 +1099,8 @@ void VulkanEngine::init_imgui()
     // add the destroy the imgui created structures
     _mainDeletionQueue.push_function([=]() {
         ImGui_ImplVulkan_Shutdown();
+        ImGui_ImplSDL2_Shutdown();
+        ImGui::DestroyContext();
         vkDestroyDescriptorPool(this->_logicDevice, imguiPool, nullptr);
         });
 }
@@ -1061,7 +1139,7 @@ void VulkanEngine::drawUI()
 
         ComputeEffect& selected = this->_backgroundEffects[this->_currentBackgroundEffect];
 
-        ImGui::Text("Selected effect: ", selected._name);
+        ImGui::Text("Selected effect: %s", selected._name);
 
         ImGui::SliderInt("Effect Index", &this->_currentBackgroundEffect, 0, this->_backgroundEffects.size() - 1);
 

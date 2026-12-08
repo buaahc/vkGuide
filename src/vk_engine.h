@@ -81,6 +81,8 @@ public:
 
 	//draw resources
 	AllocatedImage _drawImage;
+	AllocatedImage _depthImage;
+
 	VkExtent2D _drawExtent;
 public:
 	static VulkanEngine& Get();
@@ -161,6 +163,7 @@ private:
 	void destroy_swapchain();
 
 	void create_drawImage();//可以理解为颜色缓冲区
+	void create_depthImage();//深度缓冲区
 
 	void recordComputeCommandBuffer(VkCommandBuffer cmd, uint32_t swapchainImageIndex);
 	void recordGeomtryCommandBuffer(VkCommandBuffer cmd, uint32_t swapchainImageIndex);
