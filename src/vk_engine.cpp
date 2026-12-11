@@ -654,7 +654,6 @@ void VulkanEngine::draw_geometry(VkCommandBuffer cmd)
         projection[1][1] *= -1;
 
         push_constants.worldMatrix = projection * view;
-
         push_constants.vertexBuffer = this->_testMeshes[meshIndex]->meshBuffers.vertexBufferAddress;
         vkCmdPushConstants(cmd, this->_meshPipelineLayout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(GPUDrawPushConstants), &push_constants);
         vkCmdBindIndexBuffer(cmd, this->_testMeshes[meshIndex]->meshBuffers.indexBuffer.buffer, 0, VK_INDEX_TYPE_UINT32);
