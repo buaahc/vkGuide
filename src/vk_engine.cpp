@@ -54,7 +54,7 @@ void VulkanEngine::init()
     // We initialize SDL and create a window with it.
     SDL_Init(SDL_INIT_VIDEO);
 
-    SDL_WindowFlags window_flags = (SDL_WindowFlags)(SDL_WINDOW_VULKAN);
+    SDL_WindowFlags window_flags = (SDL_WindowFlags)(SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE);
 
     _window = SDL_CreateWindow(
         "Vulkan Engine",
@@ -121,6 +121,7 @@ void VulkanEngine::cleanup()
 
 void VulkanEngine::draw()
 {
+
     // wait until the gpu has finished rendering the last frame. Timeout of 1 second
     //----------------------------------阻塞------------------------------------------------
     VK_CHECK(vkWaitForFences(this->_logicDevice, 1, &get_current_frame()._renderFence, true, 1000000000));
@@ -130,11 +131,22 @@ void VulkanEngine::draw()
     uint32_t swapchainImageIndex;
     //----------------------------------阻塞------------------------------------------------
     //阻塞结束拿到swapchainImageIndex后，get_current_frame()._swapchainSemaphore不一定有信号量，因为显示引擎可能正在扫描swapchainImageIndex这张图
-    VK_CHECK(vkAcquireNextImageKHR(this->_logicDevice, _swapchain, 1000000000, get_current_frame()._swapchainSemaphore, nullptr, &swapchainImageIndex));
+    VkResult result = vkAcquireNextImageKHR(this->_logicDevice, _swapchain, 1000000000, get_current_frame()._swapchainSemaphore, nullptr, &swapchainImageIndex);
+    if (result == VK_ERROR_OUT_OF_DATE_KHR) //交换链发生了变化
+    {
+        this->_resize_requested = true;
+        return;
+    }
+    else if (result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR) {
+        throw std::runtime_error("failed to acquire swap chain image!");
+    }
 
+    //this->_drawExtent.width = this->_drawImage.imageExtent.width;
+    //this->_drawExtent.height = this->_drawImage.imageExtent.height;
 
-    this->_drawExtent.width = this->_drawImage.imageExtent.width;
-    this->_drawExtent.height = this->_drawImage.imageExtent.height;
+    this->_drawExtent.height = std::min(this->_swapchainExtent.height, this->_drawImage.imageExtent.height) * this->_renderScale;
+    this->_drawExtent.width = std::min(this->_swapchainExtent.width, this->_drawImage.imageExtent.width) * this->_renderScale;
+
 
     VkCommandBuffer cmd = get_current_frame()._mainCommandBuffer;
     VK_CHECK(vkResetCommandBuffer(cmd, 0));
@@ -176,7 +188,14 @@ void VulkanEngine::draw()
 
     presentInfo.pImageIndices = &swapchainImageIndex;
 
-    VK_CHECK(vkQueuePresentKHR(_graphicsQueue, &presentInfo));
+    result = vkQueuePresentKHR(this->_graphicsQueue, &presentInfo);
+    if (result == VK_ERROR_OUT_OF_DATE_KHR) //交换链发生了变化
+    {
+        this->_resize_requested = true;
+    }
+    else if (result != VK_SUCCESS) {
+        throw std::runtime_error("failed to present swap chain image!");
+    }
 
     //increase the number of frames drawn
     _frameNumber++;
@@ -214,6 +233,10 @@ void VulkanEngine::run()
             // throttle the speed to avoid the endless spinning
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
             continue;
+        }
+        //窗口发生变化重置交换链
+        if (this->_resize_requested) {
+            this->resize_swapchain();
         }
 
         //some imgui UI to test
@@ -296,6 +319,24 @@ void VulkanEngine::init_swapchain()
     this->create_swapchain(this->_windowExtent.width, this->_windowExtent.height);
     this->create_drawImage();
     this->create_depthImage();
+}
+
+void VulkanEngine::resize_swapchain()
+{
+    //CPU强制阻塞操作--等待 GPU 把手里所有的活儿全部干完。
+    //只有当 GPU 队列里所有的命令都执行完了，GPU 彻底进入“闲置（Idle）”状态时，这个函数才会返回，CPU 才能继续执行
+    vkDeviceWaitIdle(this->_logicDevice);
+
+    this->destroy_swapchain();
+
+    int w, h;
+    SDL_GetWindowSize(this->_window, &w, &h);
+    this->_windowExtent.width = w;
+    this->_windowExtent.height = h;
+
+    this->create_swapchain(this->_windowExtent.width, this->_windowExtent.height);
+
+    this->_resize_requested = false;
 }
 
 void VulkanEngine::init_commands()
@@ -1151,6 +1192,8 @@ void VulkanEngine::drawUI()
         ImGui::InputFloat4("data2", (float*)&selected._data.data2);
         ImGui::InputFloat4("data3", (float*)&selected._data.data3);
         ImGui::InputFloat4("data4", (float*)&selected._data.data4);
+
+        ImGui::SliderFloat("Render Scale", &this->_renderScale, 0.3f, 1.f);
     }
     ImGui::End();
 }

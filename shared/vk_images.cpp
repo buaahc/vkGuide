@@ -74,7 +74,7 @@ void vkutil::copy_image_to_image(VkCommandBuffer cmd, VkImage source, VkImage de
 	blitInfo.filter = VK_FILTER_LINEAR;
 	blitInfo.regionCount = 1;
 	blitInfo.pRegions = &blitRegion;
-
+    //如果srcSize与srcSize大小不一致，会对srcSize进行拉伸或者压缩，但是会铺满srcSize
 	vkCmdBlitImage2(cmd, &blitInfo);
 }
 //< copyimg

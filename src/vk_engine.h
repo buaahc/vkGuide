@@ -84,6 +84,7 @@ public:
 	AllocatedImage _depthImage;
 
 	VkExtent2D _drawExtent;
+	float _renderScale = 1.f;
 public:
 	static VulkanEngine& Get();
 
@@ -106,6 +107,8 @@ private:
 	VkPhysicalDevice _physicalDevice = VK_NULL_HANDLE;// GPU chosen as the default device
 	VkDevice _logicDevice = VK_NULL_HANDLE; // Vulkan device for commands
 	VkSurfaceKHR _surface = VK_NULL_HANDLE;// Vulkan window surface
+
+	bool _resize_requested = false;
 
 	VkSwapchainKHR _swapchain;
 	VkFormat _swapchainImageFormat;
@@ -145,7 +148,9 @@ private:
 	std::vector<std::shared_ptr<MeshAsset>> _testMeshes;
 private:
 	void init_vulkan();
+
 	void init_swapchain();
+
 	void init_commands();
 	void init_sync_structures();
 	void init_descriptors();
@@ -161,6 +166,7 @@ private:
 
 	void create_swapchain(uint32_t width, uint32_t height);
 	void destroy_swapchain();
+	void resize_swapchain();
 
 	void create_drawImage();//可以理解为颜色缓冲区
 	void create_depthImage();//深度缓冲区
