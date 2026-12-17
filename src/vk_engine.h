@@ -38,6 +38,8 @@ struct FrameData {
 
 	//每一帧需要删除的对象
 	DeletionQueue _deletionQueue;
+
+	DescriptorAllocatorGrowable _frameDescriptors;
 };
 
 struct ComputePushConstants {
@@ -146,6 +148,10 @@ private:
 	//一个gltf有多个mesh，std::shared_ptr<MeshAsset>
 	//一个mesh（MeshAsset）有多个图元
 	std::vector<std::shared_ptr<MeshAsset>> _testMeshes;
+
+	GPUSceneData _sceneData;
+	VkDescriptorSetLayout _gpuSceneDataDescriptorLayout;
+
 private:
 	void init_vulkan();
 

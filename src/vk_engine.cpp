@@ -127,6 +127,12 @@ void VulkanEngine::draw()
     VK_CHECK(vkWaitForFences(this->_logicDevice, 1, &get_current_frame()._renderFence, true, 1000000000));
     //清空帧对象
     get_current_frame()._deletionQueue.flush();
+
+    //将包括 globalDescriptorSet 在内的所有该帧描述符集一键回收
+    // vkResetDescriptorPool:它的作用是一瞬间把池子里分配出去的所有 VkDescriptorSet 全部作废，并将池子的容量指针拨回起点。
+    get_current_frame()._frameDescriptors.clear_pools(this->_logicDevice);
+
+
     VK_CHECK(vkResetFences(this->_logicDevice, 1, &get_current_frame()._renderFence));
     uint32_t swapchainImageIndex;
     //----------------------------------阻塞------------------------------------------------
@@ -402,25 +408,31 @@ void VulkanEngine::init_sync_structures()
 void VulkanEngine::init_descriptors()
 {
     //create a descriptor pool that will hold 10 sets with 1 image each
-    std::vector<DescriptorAllocator::PoolSizeRatio> sizes =
+    std::vector<DescriptorAllocator::PoolSizeRatio> poolSizeRatio =
     {
         { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1 }
     };
 
-    this->_globalDescriptorAllocator.init_pool(this->_logicDevice, 10, sizes);
+    uint32_t uMaxSets = 10;
+    this->_globalDescriptorAllocator.init_pool(this->_logicDevice, uMaxSets, poolSizeRatio);
 
     //make the descriptor set layout for our compute draw
-    uint32_t bindingNo = 0;
     {
+        uint32_t bindingNo = 0;
         DescriptorLayoutBuilder builder;
         builder.add_binding(bindingNo, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE);
-        //VK_SHADER_STAGE_COMPUTE_BIT阶段使用
-        this->_drawImageDescriptorLayout = builder.build(this->_logicDevice, VK_SHADER_STAGE_COMPUTE_BIT);
+        this->_drawImageDescriptorLayout = builder.build(this->_logicDevice, VK_SHADER_STAGE_COMPUTE_BIT);//VK_SHADER_STAGE_COMPUTE_BIT阶段使用
+
+        //allocate a descriptor set for our draw image
+        this->_drawImageDescriptorSet = this->_globalDescriptorAllocator.allocate(this->_logicDevice, this->_drawImageDescriptorLayout);
+        DescriptorWriter writer;
+        writer.write_image(bindingNo, this->_drawImage.imageView, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_GENERAL, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE);
+        writer.update_set(this->_logicDevice, this->_drawImageDescriptorSet);
     }
 
-    //allocate a descriptor set for our draw image
-    this->_drawImageDescriptorSet = this->_globalDescriptorAllocator.allocate(this->_logicDevice, this->_drawImageDescriptorLayout);
 
+#if 0
+    //buffer
     VkDescriptorImageInfo imgInfo{};
     imgInfo.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
     imgInfo.imageView = this->_drawImage.imageView;
@@ -435,6 +447,8 @@ void VulkanEngine::init_descriptors()
     drawImageWrite.pImageInfo = &imgInfo;
 
     vkUpdateDescriptorSets(this->_logicDevice, 1, &drawImageWrite, 0, nullptr);
+#endif // 0
+
 
     //make sure both the descriptor allocator and the new layout get cleaned up properly
     this->_mainDeletionQueue.push_function([&]() {
@@ -442,6 +456,35 @@ void VulkanEngine::init_descriptors()
         this->_globalDescriptorAllocator.destroy_pool(this->_logicDevice);
         vkDestroyDescriptorSetLayout(this->_logicDevice, this->_drawImageDescriptorLayout, nullptr);
         });
+
+    for (int i = 0; i < FRAME_OVERLAP; i++) {
+        // create a descriptor pool
+        //可以理解为单个描述符集VkDescriptorSets需要的描述符变量
+        std::vector<DescriptorAllocatorGrowable::PoolSizeRatio> frame_sizes = {
+            { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 3 },
+            { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 3 },
+            { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 3 },
+            { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 4 },
+        };
+
+        uint32_t descriptorSetsNum = 1000;//描述符集数量
+        this->_frames[i]._frameDescriptors = DescriptorAllocatorGrowable{};
+        this->_frames[i]._frameDescriptors.init(this->_logicDevice, descriptorSetsNum, frame_sizes);
+
+        this->_mainDeletionQueue.push_function([&, i]() {
+            this->_frames[i]._frameDescriptors.destroy_pools(this->_logicDevice);
+            });
+    }
+
+    {
+        DescriptorLayoutBuilder builder;
+        builder.add_binding(0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER);
+        this->_gpuSceneDataDescriptorLayout = builder.build(this->_logicDevice, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT);
+
+        this->_mainDeletionQueue.push_function([&]() {
+            vkDestroyDescriptorSetLayout(this->_logicDevice, this->_gpuSceneDataDescriptorLayout, nullptr);
+            });
+    }
 }
 
 void VulkanEngine::create_swapchain(uint32_t width, uint32_t height)
@@ -691,7 +734,6 @@ void VulkanEngine::draw_computeBackground(VkCommandBuffer cmd)
     vkCmdDispatch(cmd, std::ceil(this->_drawExtent.width / 16.0), std::ceil(this->_drawExtent.height / 16.0), 1);
 }
 
-
 void VulkanEngine::draw_geometry(VkCommandBuffer cmd)
 {
     //图形绘制必须要启动一个RenderPass或者动态渲染，此处使用动态渲染（VkRenderingInfo）
@@ -729,7 +771,7 @@ void VulkanEngine::draw_geometry(VkCommandBuffer cmd)
         vkCmdDraw(cmd, 3, 1, 0, 0);
     }
 
-    
+
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, this->_meshPipeline);
     //draw rectangle
     {
@@ -742,7 +784,7 @@ void VulkanEngine::draw_geometry(VkCommandBuffer cmd)
     }
 
     //draw first gltf mesh
-   {
+    {
         int meshIndex = 2;
         GPUDrawPushConstants push_constants;
 
@@ -761,6 +803,31 @@ void VulkanEngine::draw_geometry(VkCommandBuffer cmd)
         vkCmdBindIndexBuffer(cmd, this->_testMeshes[meshIndex]->meshBuffers.indexBuffer.buffer, 0, VK_INDEX_TYPE_UINT32);
         vkCmdDrawIndexed(cmd, this->_testMeshes[meshIndex]->surfaces[0].count, 1, this->_testMeshes[meshIndex]->surfaces[0].startIndex, 0, 0);
     }
+
+
+
+    AllocatedBuffer gpuSceneDataBuffer = create_buffer(
+        sizeof(GPUSceneData),
+        VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
+        VMA_MEMORY_USAGE_CPU_TO_GPU);
+
+    //add it to the deletion queue of this frame so it gets deleted once its been used
+    get_current_frame()._deletionQueue.push_function([=, this]() {
+        destroy_buffer(gpuSceneDataBuffer);
+        });
+
+    //write the buffer
+    //GPUSceneData* sceneUniformData = (GPUSceneData*)gpuSceneDataBuffer.allocation->GetMappedData();
+    auto* sceneUniformData = static_cast<GPUSceneData*>(gpuSceneDataBuffer.info.pMappedData);
+    *sceneUniformData = this->_sceneData;//memcpy(sceneUniformData , &this->_sceneData, sizeof(GPUSceneData));
+    
+    //create a descriptor set that binds that buffer and update it
+    VkDescriptorSet globalDescriptorSet = get_current_frame()._frameDescriptors.allocate(this->_logicDevice, this->_gpuSceneDataDescriptorLayout);
+
+    DescriptorWriter writer;
+    writer.write_buffer(0, gpuSceneDataBuffer.buffer, sizeof(GPUSceneData), 0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER);
+    writer.update_set(this->_logicDevice, globalDescriptorSet);
+
 
 
     vkCmdEndRendering(cmd);
@@ -1217,7 +1284,7 @@ AllocatedBuffer VulkanEngine::create_buffer(
 
     // allocate the buffer
     VK_CHECK(vmaCreateBuffer(
-        _allocator, 
+        this->_allocator, 
         &bufferInfo,
         &vmaallocInfo,
         &newBuffer.buffer, 
@@ -1229,7 +1296,7 @@ AllocatedBuffer VulkanEngine::create_buffer(
 
 void VulkanEngine::destroy_buffer(const AllocatedBuffer& buffer)
 {
-    vmaDestroyBuffer(_allocator, buffer.buffer, buffer.allocation);
+    vmaDestroyBuffer(this->_allocator, buffer.buffer, buffer.allocation);
 }
 
 GPUMeshBuffers VulkanEngine::uploadMesh(std::span<uint32_t> indices, std::span<Vertex> vertices)
