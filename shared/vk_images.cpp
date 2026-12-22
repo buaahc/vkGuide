@@ -19,6 +19,23 @@ void vkutil::transition_image(VkCommandBuffer cmd, VkImage image, VkImageLayout 
     * 命令 C：画一个三角形，在片段着色器（FRAGMENT_SHADER 阶段）里读取这张图片。（下一个使用者）
     */
 
+    /**
+    * 内存屏障VkImageMemoryBarrier2本身就是一个传递给vkCmdPipelineBarrier2的一个参数，
+    * 而vkCmdPipelineBarrier2是一个cmd，所以cmd要等待srcStageMask执行完，
+    * 然后才执行vkCmdPipelineBarrier2/cmd本身，
+    * 然后.dstStageMask需要等待内存屏障vkCmdPipelineBarrier2执行完，dstStageMask阶段才执行；
+    * 并且.srcStageMask操作执行了 .srcAccessMask操作要刷新回公共显存，
+    * 而dstStageMask操作执行dstAccessMask之前要从公共显存获取最新数据
+    */
+
+    //等待srcStageMask阶段执行完====》屏障开始执行===》开始执行dstStageMask阶段
+    //srcStageMask阶段执行了srcAccessMask要刷新回公共显存数据；
+    //dstStageMask阶段执行dstAccessMask之前要从公共显存拉取最新数据；
+
+    // 执行顺序：等待 srcStageMask 执行完 ===》 屏障（含布局转换）执行 ===》 开始执行 dstStageMask
+    // srcAccessMask：srcStageMask 阶段产生的【写入】数据需刷新（Flush）回公共显存
+    // dstAccessMask：dstStageMask 阶段执行读/写前，旧缓存失效（Invalidate），从公共显存拉取最新数据
+
     imageBarrier.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;//等待所有的使用者都使用完成才开始转换布局（不管什么具体阶段）
     imageBarrier.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;//下一个使用者等待布局转换完成才能使用（不管什么具体阶段）
     imageBarrier.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
