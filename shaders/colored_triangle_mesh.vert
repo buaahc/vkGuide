@@ -14,11 +14,12 @@ struct Vertex {
 	vec4 color;
 }; 
 
+//仅仅声明VertexBuffer是个指针类型，本句并不包含任何真实数据buffer
 layout(buffer_reference, std430) readonly buffer VertexBuffer{ 
 	Vertex vertices[];
 };
 
-//push constants block
+//push constants block--真实数据
 layout( push_constant ) uniform constants
 {	
 	mat4 render_matrix;

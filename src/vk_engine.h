@@ -121,8 +121,8 @@ private:
 
 	//描述符集相关
 	DescriptorAllocator _globalDescriptorAllocator;
-	VkDescriptorSet _drawImageDescriptorSet;
 	VkDescriptorSetLayout _drawImageDescriptorLayout;
+	VkDescriptorSet _drawImageDescriptorSet;
 	
 	//immediate submit structures
 	VkFence _immFence;
@@ -152,6 +152,7 @@ private:
 	GPUSceneData _sceneData;
 	VkDescriptorSetLayout _gpuSceneDataDescriptorLayout;
 
+	VkDescriptorSetLayout _singleImageDescriptorLayout;
 
 	AllocatedImage _whiteImage;
 	AllocatedImage _blackImage;

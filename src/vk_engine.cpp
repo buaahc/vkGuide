@@ -485,6 +485,13 @@ void VulkanEngine::init_descriptors()
             vkDestroyDescriptorSetLayout(this->_logicDevice, this->_gpuSceneDataDescriptorLayout, nullptr);
             });
     }
+
+    {
+        DescriptorLayoutBuilder builder;
+        builder.add_binding(0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER);
+        this->_singleImageDescriptorLayout = builder.build(this->_logicDevice, VK_SHADER_STAGE_FRAGMENT_BIT);
+    }
+
 }
 
 void VulkanEngine::create_swapchain(uint32_t width, uint32_t height)
@@ -740,6 +747,7 @@ void VulkanEngine::draw_geometry(VkCommandBuffer cmd)
     //begin a render pass  connected to our draw image
     //帧缓存附件--创建颜色附件-绑定imageView
     VkRenderingAttachmentInfo colorAttachment = vkinit::attachment_info(this->_drawImage.imageView, nullptr, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    //深度缓存-清屏值默认是0.0（反向深度测试）
     VkRenderingAttachmentInfo depthAttachment = vkinit::depth_attachment_info(this->_depthImage.imageView, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
     VkRenderingInfo renderInfo = vkinit::rendering_info(this->_drawExtent, &colorAttachment, &depthAttachment);
 
@@ -764,7 +772,7 @@ void VulkanEngine::draw_geometry(VkCommandBuffer cmd)
 
     vkCmdSetScissor(cmd, 0, 1, &scissor);
 
-    //draw triangle
+    //draw triangle--disable Depth
     {
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, this->_trianglePipeline);
         //launch a draw command to draw 3 vertices
@@ -773,15 +781,28 @@ void VulkanEngine::draw_geometry(VkCommandBuffer cmd)
 
 
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, this->_meshPipeline);
-    //draw rectangle
+    VkDescriptorSet imageSet = get_current_frame()._frameDescriptors.allocate(this->_logicDevice, this->_singleImageDescriptorLayout);
     {
-        GPUDrawPushConstants push_constants;
-        push_constants.worldMatrix = glm::mat4{ 1.f };
-        push_constants.vertexBuffer = this->_rectangle.vertexBufferAddress;
-        vkCmdPushConstants(cmd, this->_meshPipelineLayout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(GPUDrawPushConstants), &push_constants);
-        vkCmdBindIndexBuffer(cmd, this->_rectangle.indexBuffer.buffer, 0, VK_INDEX_TYPE_UINT32);
-        vkCmdDrawIndexed(cmd, 6, 1, 0, 0, 0);
+        DescriptorWriter writer;
+        writer.write_image(0, 
+            this->_errorCheckerboardImage.imageView, 
+            this->_defaultSamplerNearest, 
+            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 
+            VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER);
+        writer.update_set(this->_logicDevice, imageSet);
     }
+
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, this->_meshPipelineLayout, 0, 1, &imageSet, 0, nullptr);
+
+    //draw rectangle
+    //{
+    //    GPUDrawPushConstants push_constants;
+    //    push_constants.worldMatrix = glm::mat4{ 1.f };
+    //    push_constants.vertexBuffer = this->_rectangle.vertexBufferAddress;//顶点数据指针
+    //    vkCmdPushConstants(cmd, this->_meshPipelineLayout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(GPUDrawPushConstants), &push_constants);
+    //    vkCmdBindIndexBuffer(cmd, this->_rectangle.indexBuffer.buffer, 0, VK_INDEX_TYPE_UINT32);
+    //    vkCmdDrawIndexed(cmd, 6, 1, 0, 0, 0);
+    //}
 
     //draw first gltf mesh
     {
@@ -797,7 +818,8 @@ void VulkanEngine::draw_geometry(VkCommandBuffer cmd)
         projection[1][1] *= -1;
 
         push_constants.worldMatrix = projection * view;
-        push_constants.vertexBuffer = this->_testMeshes[meshIndex]->meshBuffers.vertexBufferAddress;
+        push_constants.vertexBuffer = this->_testMeshes[meshIndex]->meshBuffers.vertexBufferAddress;//顶点数据指针
+
 
         vkCmdPushConstants(cmd, this->_meshPipelineLayout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(GPUDrawPushConstants), &push_constants);
         vkCmdBindIndexBuffer(cmd, this->_testMeshes[meshIndex]->meshBuffers.indexBuffer.buffer, 0, VK_INDEX_TYPE_UINT32);
@@ -1001,13 +1023,15 @@ void VulkanEngine::init_mesh_pipeline()
     std::string exePath = getExeDirectory();
 
     VkShaderModule triangleFragShader;
-    std::string triangleFs = exePath + "/shaders/colored_triangle.frag.spv";
+    //std::string triangleFs = exePath + "/shaders/colored_triangle.frag.spv";
+    std::string triangleFs = exePath + "/shaders/tex_image.frag.spv";
     if (!vkutil::load_shader_module(triangleFs.c_str(), this->_logicDevice, &triangleFragShader)) {
         fmt::print("Error when building the mesh fragment shader module.\n");
     }
     else {
         fmt::print("Mesh fragment shader succesfully loaded.\n");
     }
+
 
     VkShaderModule triangleVertexShader;
     std::string triangleVs = exePath + "/shaders/colored_triangle_mesh.vert.spv";
@@ -1027,8 +1051,10 @@ void VulkanEngine::init_mesh_pipeline()
     VkPipelineLayoutCreateInfo pipeline_layout_info = vkinit::pipeline_layout_create_info();
     pipeline_layout_info.pPushConstantRanges = &bufferRange;
     pipeline_layout_info.pushConstantRangeCount = 1;
-
+    pipeline_layout_info.pSetLayouts = &this->_singleImageDescriptorLayout;
+    pipeline_layout_info.setLayoutCount = 1;
     VK_CHECK(vkCreatePipelineLayout(this->_logicDevice, &pipeline_layout_info, nullptr, &this->_meshPipelineLayout));
+
 
     PipelineBuilder pipelineBuilder;
 
@@ -1045,8 +1071,8 @@ void VulkanEngine::init_mesh_pipeline()
     //no multisampling
     pipelineBuilder.set_multisampling_none();
     //no blending
-    //pipelineBuilder.disable_blending();
-    pipelineBuilder.enable_blending_additive();
+    pipelineBuilder.disable_blending();
+    //pipelineBuilder.enable_blending_additive();
     //pipelineBuilder.enable_blending_alphablend();
 
     
@@ -1075,10 +1101,23 @@ void VulkanEngine::init_mesh_pipeline()
 void VulkanEngine::init_default_data() {
     std::array<Vertex, 4> rect_vertices;
 
-    rect_vertices[0].position = { 0.5,-0.5, 0 };
-    rect_vertices[1].position = { 0.5,0.5, 0 };
-    rect_vertices[2].position = { -0.5,-0.5, 0 };
-    rect_vertices[3].position = { -0.5,0.5, 0 };
+    rect_vertices[0].position = { 0.5,-0.5, 0.0005 };
+    rect_vertices[1].position = { 0.5,0.5, 0.0005 };
+    rect_vertices[2].position = { -0.5,-0.5, 0.0005 };
+    rect_vertices[3].position = { -0.5,0.5, 0.0005 };
+
+    rect_vertices[0].uv_x = 1;
+    rect_vertices[0].uv_y = 0;
+
+    rect_vertices[1].uv_x = 1;
+    rect_vertices[1].uv_y = 1;
+
+    rect_vertices[2].uv_x = 0;
+    rect_vertices[2].uv_y = 0;
+
+    rect_vertices[3].uv_x = 0;
+    rect_vertices[3].uv_y = 1;
+
 
     rect_vertices[0].color = { 0,0, 0,1 };
     rect_vertices[1].color = { 0.5,0.5,0.5 ,1 };
@@ -1121,6 +1160,51 @@ void VulkanEngine::init_default_data() {
             destroy_buffer(mesh->meshBuffers.vertexBuffer);
             });
     }
+
+    // uint32_t white 类似于 unsigned char *white，底层都是四个字节，在内存中排列完全一样
+    uint32_t white = glm::packUnorm4x8(glm::vec4(1, 1, 1, 1));
+    this->_whiteImage = create_image((void*)&white, VkExtent3D{ 1, 1, 1 }, VK_FORMAT_R8G8B8A8_UNORM,
+        VK_IMAGE_USAGE_SAMPLED_BIT);
+
+    uint32_t grey = glm::packUnorm4x8(glm::vec4(0.66f, 0.66f, 0.66f, 1));
+    this->_greyImage = create_image((void*)&grey, VkExtent3D{ 1, 1, 1 }, VK_FORMAT_R8G8B8A8_UNORM,
+        VK_IMAGE_USAGE_SAMPLED_BIT);
+
+    uint32_t black = glm::packUnorm4x8(glm::vec4(0, 0, 0, 0));
+    this->_blackImage = create_image((void*)&black, VkExtent3D{ 1, 1, 1 }, VK_FORMAT_R8G8B8A8_UNORM,
+        VK_IMAGE_USAGE_SAMPLED_BIT);
+
+    //checkerboard image
+    uint32_t magenta = glm::packUnorm4x8(glm::vec4(1, 0, 1, 1));
+    std::array<uint32_t, 16 * 16 > pixels; //for 16x16 checkerboard texture
+    for (int x = 0; x < 16; x++) {
+        for (int y = 0; y < 16; y++) {
+            pixels[y * 16 + x] = ((x % 2) ^ (y % 2)) ? magenta : black;
+        }
+    }
+    this->_errorCheckerboardImage = create_image(pixels.data(), VkExtent3D{ 16, 16, 1 }, VK_FORMAT_R8G8B8A8_UNORM,
+        VK_IMAGE_USAGE_SAMPLED_BIT);
+
+    VkSamplerCreateInfo sampl = { .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO };
+
+    sampl.magFilter = VK_FILTER_NEAREST;
+    sampl.minFilter = VK_FILTER_NEAREST;
+
+    vkCreateSampler(this->_logicDevice, &sampl, nullptr, &this->_defaultSamplerNearest);
+
+    sampl.magFilter = VK_FILTER_LINEAR;
+    sampl.minFilter = VK_FILTER_LINEAR;
+    vkCreateSampler(this->_logicDevice, &sampl, nullptr, &this->_defaultSamplerLinear);
+
+    this->_mainDeletionQueue.push_function([&]() {
+        vkDestroySampler(this->_logicDevice, this->_defaultSamplerNearest, nullptr);
+        vkDestroySampler(this->_logicDevice, this->_defaultSamplerLinear, nullptr);
+
+        destroy_image(this->_whiteImage);
+        destroy_image(this->_greyImage);
+        destroy_image(this->_blackImage);
+        destroy_image(this->_errorCheckerboardImage);
+        });
 }
 
 void VulkanEngine::immediate_submit(std::function<void(VkCommandBuffer cmd)>&& function)
