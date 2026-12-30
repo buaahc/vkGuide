@@ -826,7 +826,6 @@ void VulkanEngine::draw_geometry(VkCommandBuffer cmd)
         vkCmdDrawIndexed(cmd, this->_testMeshes[meshIndex]->surfaces[0].count, 1, this->_testMeshes[meshIndex]->surfaces[0].startIndex, 0, 0);
     }
 
-
     {
         AllocatedBuffer gpuSceneDataBuffer = create_buffer(
             sizeof(GPUSceneData),
@@ -851,10 +850,7 @@ void VulkanEngine::draw_geometry(VkCommandBuffer cmd)
         writer.write_buffer(0, gpuSceneDataBuffer.buffer, sizeof(GPUSceneData), 0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER);
         writer.update_set(this->_logicDevice, globalDescriptorSet);
     }
-
-
     vkCmdEndRendering(cmd);
-
 }
 
 void VulkanEngine::init_pipelines()
@@ -1350,6 +1346,21 @@ void VulkanEngine::drawUI()
     ImGui::End();
 }
 
+VkDevice VulkanEngine::getLogicDevice()
+{
+    return this->_logicDevice;
+}
+
+VkDescriptorSetLayout VulkanEngine::getGpuSceneDataDescriptorLayout()
+{
+    return this->_gpuSceneDataDescriptorLayout;
+}
+
+VkDescriptorSetLayout VulkanEngine::getSingleImageDescriptorLayout()
+{
+    return this->_singleImageDescriptorLayout;
+}
+
 AllocatedBuffer VulkanEngine::create_buffer(
     size_t allocSize, 
     VkBufferUsageFlags usage, 
@@ -1521,4 +1532,91 @@ void VulkanEngine::destroy_image(const AllocatedImage& img)
 {
     vkDestroyImageView(this->_logicDevice, img.imageView, nullptr);
     vmaDestroyImage(_allocator, img.image, img.allocation);
+}
+
+void GLTFMetallic_Roughness::build_pipelines(VulkanEngine* engine)
+{
+    std::string exePath = getExeDirectory();
+
+    std::string fsShaderPath = exePath + "/shaders/mesh.frag.spv";
+    std::string vsShaderPath = exePath + "/shaders/mesh.vert.spv";
+
+
+    VkShaderModule meshFragShader;
+    if (!vkutil::load_shader_module(fsShaderPath.c_str(), engine->getLogicDevice(), &meshFragShader)) {
+        fmt::println("Error when building the triangle fragment shader module");
+    }
+
+    VkShaderModule meshVertexShader;
+    if (!vkutil::load_shader_module(vsShaderPath.c_str(), engine->getLogicDevice(), &meshVertexShader)) {
+        fmt::println("Error when building the triangle vertex shader module");
+    }
+
+    /**
+    * struct GPUDrawPushConstants {
+    * glm::mat4 worldMatrix;
+    * VkDeviceAddress vertexBuffer;
+    * };
+    */
+    VkPushConstantRange matrixRange{};
+    matrixRange.offset = 0;
+    matrixRange.size = sizeof(GPUDrawPushConstants);
+    matrixRange.stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
+
+    DescriptorLayoutBuilder layoutBuilder;
+    layoutBuilder.add_binding(0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER);
+    layoutBuilder.add_binding(1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER);
+    layoutBuilder.add_binding(2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER);
+
+    this->materialLayout = layoutBuilder.build(engine->getLogicDevice(), VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT);
+
+    //两种描述符集
+    VkDescriptorSetLayout layouts[] = 
+    { 
+        engine->getGpuSceneDataDescriptorLayout(),
+        this->materialLayout 
+    };
+
+    VkPipelineLayoutCreateInfo mesh_layout_info = vkinit::pipeline_layout_create_info();
+    mesh_layout_info.setLayoutCount = 2;
+    mesh_layout_info.pSetLayouts = layouts;
+    mesh_layout_info.pPushConstantRanges = &matrixRange;
+    mesh_layout_info.pushConstantRangeCount = 1;
+
+    VkPipelineLayout pipelineLayout;
+    VK_CHECK(vkCreatePipelineLayout(engine->getLogicDevice(), &mesh_layout_info, nullptr, &pipelineLayout));
+
+    opaquePipeline.layout = pipelineLayout;
+    transparentPipeline.layout = pipelineLayout;
+
+    // build the stage-create-info for both vertex and fragment stages. This lets
+    // the pipeline know the shader modules per stage
+    PipelineBuilder pipelineBuilder;
+    pipelineBuilder.set_shaders(meshVertexShader, meshFragShader);
+    pipelineBuilder.set_input_topology(VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST);
+    pipelineBuilder.set_polygon_mode(VK_POLYGON_MODE_FILL);
+    pipelineBuilder.set_cull_mode(VK_CULL_MODE_NONE, VK_FRONT_FACE_CLOCKWISE);
+    pipelineBuilder.set_multisampling_none();
+    pipelineBuilder.disable_blending();
+    pipelineBuilder.enable_depthtest(true, VK_COMPARE_OP_GREATER_OR_EQUAL);
+
+    //render format
+    pipelineBuilder.set_color_attachment_format(engine->_drawImage.imageFormat);
+    pipelineBuilder.set_depth_format(engine->_depthImage.imageFormat);
+
+    // use the triangle layout we created
+    pipelineBuilder._pipelineLayout = pipelineLayout;
+
+    // finally build the pipeline
+    opaquePipeline.pipeline = pipelineBuilder.build_pipeline(engine->getLogicDevice());
+
+    // create the transparent variant
+    pipelineBuilder.enable_blending_additive();
+
+    pipelineBuilder.enable_depthtest(false, VK_COMPARE_OP_GREATER_OR_EQUAL);
+
+    transparentPipeline.pipeline = pipelineBuilder.build_pipeline(engine->getLogicDevice());
+
+    vkDestroyShaderModule(engine->getLogicDevice(), meshFragShader, nullptr);
+    vkDestroyShaderModule(engine->getLogicDevice(), meshVertexShader, nullptr);
 }

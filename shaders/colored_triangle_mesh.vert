@@ -23,7 +23,7 @@ layout(buffer_reference, std430) readonly buffer VertexBuffer{
 layout( push_constant ) uniform constants
 {	
 	mat4 render_matrix;
-	VertexBuffer vertexBuffer;
+	VertexBuffer vertexBuffer;//顶点数据指针
 } PushConstants;
 
 void main() 
